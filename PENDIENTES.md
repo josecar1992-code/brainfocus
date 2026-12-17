@@ -49,6 +49,20 @@ No implementado todavía — este documento es la lista de trabajo, no un change
   `/opt/brainfocus/docker-compose.yml.bak-28nov2026` y `/etc/ufw/after.rules.bak-28nov2026` — a pedido
   del usuario se dejan hasta ~05-dic-2026 (una semana) antes de borrarlos.
 
+- ~~**`fail2ban` para proteger SSH (pedido explícito del usuario, seguimiento de la auditoría de
+  seguridad del 28-nov-2026).**~~ ✅ Resuelto (17-dic-2026). La auditoría original había reportado
+  "instalado pero inactivo" — en realidad no estaba instalado en absoluto (`fail2ban-client`: command
+  not found), el chequeo anterior fue impreciso. Se instaló (`apt-get install fail2ban`) y se configuró
+  `/etc/fail2ban/jail.local` (VPS, fuera del repo) con el jail `sshd`: `maxretry = 5` en `findtime = 10m`,
+  `bantime = 1h` que se duplica con cada reincidencia hasta un tope de 1 semana
+  (`bantime.increment`/`bantime.factor`/`bantime.maxtime`), baneo real vía `nftables`
+  (`banaction = nftables-multiport`, coherente con que el VPS ya usa `nftables`). Verificado que el
+  baneo actúa a nivel de paquete de verdad (no solo en el estado interno de fail2ban): la IP de prueba
+  apareció en el set `addr-set-sshd` de la tabla `inet f2b-table` (hook `input`, prioridad `filter - 1`,
+  antes de que el paquete llegue a sshd) y desapareció al desbanear. El puerto 22 sigue abierto a
+  cualquier IP (ya estaba bien protegido por `PasswordAuthentication no` + llave only), así que esto es
+  una capa extra de defensa en profundidad contra escaneo/fuerza bruta, no el único control.
+
   Aprendizaje para el futuro: un "allow" de ufw acotado a una subred NUNCA alcanza por sí solo para
   aislar un puerto publicado por un contenedor Docker — hay que o bien agregar las reglas también en
   `DOCKER-USER` (con cuidado, probando cada escenario real de tráfico cruzado entre redes antes de
