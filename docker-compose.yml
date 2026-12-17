@@ -23,11 +23,26 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      # Sin 127.0.0.1: el contenedor de Caddy (Natural Beauty) le llega por
-      # host.docker.internal, que resuelve al gateway del bridge de Docker
-      # (172.17.0.1), no a loopback. El aislamiento real lo da ufw (solo
-      # 172.17.0.0/16 y 172.18.0.0/16 pueden entrar a este puerto).
-      - "3001:3001"
+      # Publicado SOLO en 172.17.0.1 (gateway del bridge de Docker, la misma IP
+      # que host.docker.internal resuelve para el contenedor de Caddy), nunca en
+      # 0.0.0.0 — así Caddy sigue llegando igual, pero nadie en internet puede
+      # ni siquiera abrir un socket a este puerto en la IP pública del VPS.
+      #
+      # Bug real confirmado el 28-nov-2026 (auditoría de seguridad, reportado
+      # por el usuario): antes esto publicaba en 0.0.0.0, y el "aislamiento
+      # real" se suponía que lo daba un allow de ufw acotado a 172.17.0.0/16 y
+      # 172.18.0.0/16 — pero ufw NO filtra los puertos publicados por
+      # contenedores (Docker inserta sus propias reglas de NAT en la cadena
+      # DOCKER, que se evalúan ANTES que las de ufw para tráfico reenviado), así
+      # que ese puerto era alcanzable desde cualquier IP de internet pese a la
+      # regla de ufw. Un primer intento de arreglarlo agregando reglas a la
+      # cadena DOCKER-USER rompió la conectividad real de Caddy (el cruce entre
+      # las redes de Docker de Caddy y de Brainfocus reescribe la IP de origen
+      # de forma inconsistente, así que filtrar por IP de origen ahí es frágil)
+      # y se revirtió de inmediato. Bindear el socket a la IP privada específica
+      # es la forma correcta: no depende de reglas de firewall ni de qué IP de
+      # origen vea cada cadena de iptables.
+      - "172.17.0.1:3001:3001"
 
   web:
     build:
@@ -41,7 +56,7 @@ services:
         VITE_API_URL: ${VITE_API_URL}
     restart: unless-stopped
     ports:
-      - "8081:80" # ver nota de ufw arriba, mismo motivo
+      - "172.17.0.1:8081:80" # ver nota de 172.17.0.1 en `api` arriba, mismo motivo
 
   # Asistente multiusuario (WhatsApp compartido). En profile "assistant": NO se levanta con
   # `docker compose up -d api`; se activa a propósito con `--profile assistant` cuando se haga la migración.
@@ -55,7 +70,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "3002:3002"
+      - "172.17.0.1:3002:3002" # ver nota de 172.17.0.1 en `api` arriba, mismo motivo
 
   mcp:
     build:
