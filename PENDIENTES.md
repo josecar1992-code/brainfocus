@@ -45,6 +45,10 @@ No implementado todavía — este documento es la lista de trabajo, no un change
   Docker Engine, con reboot pendiente desde hacía 59 días) para aplicar los parches de seguridad ya
   descargados por `unattended-upgrades` que necesitaban reinicio para tomar efecto.
 
+  Pendiente menor: quedaron dos backups en el VPS por si hacía falta revertir —
+  `/opt/brainfocus/docker-compose.yml.bak-28nov2026` y `/etc/ufw/after.rules.bak-28nov2026` — a pedido
+  del usuario se dejan hasta ~05-dic-2026 (una semana) antes de borrarlos.
+
   Aprendizaje para el futuro: un "allow" de ufw acotado a una subred NUNCA alcanza por sí solo para
   aislar un puerto publicado por un contenedor Docker — hay que o bien agregar las reglas también en
   `DOCKER-USER` (con cuidado, probando cada escenario real de tráfico cruzado entre redes antes de
