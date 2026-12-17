@@ -5,6 +5,52 @@ No implementado todavía — este documento es la lista de trabajo, no un change
 
 ## 1. Bugs / correcciones
 
+- ~~**Auditoría de seguridad (28-nov-2026, a pedido del usuario): los puertos publicados por
+  contenedores (`api` 3001, `assistant` 3002, `web` 8081) eran alcanzables desde cualquier IP de
+  internet pese a que las reglas de ufw decían restringirlos a las subredes internas de Docker
+  (172.17.0.0/16 y 172.18.0.0/16).**~~ ✅ Resuelto. Causa raíz: Docker inserta sus propias reglas de
+  NAT/filtro (cadena `DOCKER`, en el `FORWARD`) para el tráfico reenviado hacia puertos publicados por
+  contenedores, y esas reglas se evalúan ANTES que las de `ufw` (que filtran la cadena `INPUT`) — es el
+  bug clásico "ufw + Docker". Confirmado accediendo a `http://<ip-del-vps>:3001` y `:3002` desde fuera
+  del VPS: respondían normal pese al "allow" acotado de ufw. `npm audit` de paso: se corrigieron sin
+  riesgo las vulnerabilidades de `qs`/`express` (DoS) y `source-map-js` en `apps/api`, `apps/mcp`,
+  `apps/assistant` y `packages/focusbrain-tools` (`npm audit fix`, sin breaking changes). Quedan
+  pendientes de migración deliberada (no triviales, requieren revisar cada schema o saltar varias
+  versiones mayores): `zod` 3→4 (alta severidad, DoS por memoria, afecta `api`/`mcp`/`assistant`/
+  `focusbrain-tools` — mitigado parcialmente porque `express.json()` ya limita el body a 100kb) y
+  `vite`/`vite-plugin-pwa` en `apps/web` (solo dev-tooling, no se usa en producción).
+
+  **Primer intento (revertido) — reglas en `DOCKER-USER`:** se agregaron reglas de iptables a la
+  cadena `DOCKER-USER` (la única que Docker sí consulta antes de reenviar) replicando la misma
+  restricción de subredes, vía `/etc/ufw/after.rules` (persiste al reiniciar). Rompió la conectividad
+  real de Caddy hacia `api`/`web` por ~15 minutos (502 en `api.focusbraincr.com`/`app.focusbraincr.com`):
+  el tráfico de Caddy cruza de su propia red Docker (172.18.x) a la de Brainfocus (172.20.x) pasando
+  por el gateway del bridge (172.17.0.1), y en ese cruce Docker reescribe la IP de origen de forma
+  inconsistente — algunas conexiones nuevas sí traían el origen esperado (172.18.x) y otras no,
+  haciendo que el filtro por IP de origen en `DOCKER-USER` fuera poco confiable para este patrón de
+  red. Se revirtió de inmediato (`iptables -F DOCKER-USER` + restaurar `/etc/ufw/after.rules` desde el
+  backup) en cuanto se detectaron los 502, y el servicio volvió a la normalidad.
+
+  **Fix real aplicado:** en vez de filtrar por firewall, se cambió `docker-compose.yml` para publicar
+  esos tres puertos SOLO en la IP privada `172.17.0.1` (el mismo gateway que `host.docker.internal` ya
+  resuelve para Caddy) en vez de `0.0.0.0` (todas las interfaces, incluida la pública) —
+  `"172.17.0.1:3001:3001"`, `"172.17.0.1:3002:3002"`, `"172.17.0.1:8081:80"`. Así Caddy sigue llegando
+  exactamente igual que antes (usa esa misma IP), pero nadie en internet puede ni siquiera abrir un
+  socket a esos puertos en la IP pública del VPS — no depende de reglas de iptables ni de qué IP de
+  origen vea cada cadena. Confirmado desde fuera del VPS (los tres puertos ya no responden) y desde los
+  dominios públicos (`app.focusbraincr.com` 200, `api.focusbraincr.com` 401 esperado) después de
+  recrear los contenedores (`docker compose up -d api web` + `--profile assistant up -d assistant`).
+  `mcp` no se vio afectado en ningún momento porque corre en `network_mode: host` (comparte la red del
+  host directamente, no publica puertos). Se reinició el VPS después (pendientes de SO: kernel/systemd/
+  Docker Engine, con reboot pendiente desde hacía 59 días) para aplicar los parches de seguridad ya
+  descargados por `unattended-upgrades` que necesitaban reinicio para tomar efecto.
+
+  Aprendizaje para el futuro: un "allow" de ufw acotado a una subred NUNCA alcanza por sí solo para
+  aislar un puerto publicado por un contenedor Docker — hay que o bien agregar las reglas también en
+  `DOCKER-USER` (con cuidado, probando cada escenario real de tráfico cruzado entre redes antes de
+  confiar en el filtro por IP de origen) o, más simple y confiable, publicar el puerto en una IP
+  específica no pública en vez de `0.0.0.0`.
+
 - ~~**La clasificación de presión arterial marcaba falsos positivos de "Presión Baja (Hipotensión)"
   en azul solo porque la diastólica era baja (ej. 137/54), aunque la sistólica estuviera normal o
   incluso alta.**~~ ✅ Resuelto (28-nov-2026, reportado por el usuario con el ejemplo 137/54).
