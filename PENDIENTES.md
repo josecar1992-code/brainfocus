@@ -5,6 +5,22 @@ No implementado todavía — este documento es la lista de trabajo, no un change
 
 ## 1. Bugs / correcciones
 
+- ~~**Quicks no podía listar tareas (ni ninguna otra tool del MCP): `brainfocus-api__listar_tareas`
+  fallaba con "fetch failed".**~~ ✅ Resuelto (18-dic-2026, reportado por el usuario). Causa raíz:
+  efecto secundario del fix de seguridad del 28-nov-2026 (ver entrada de abajo) — al publicar el
+  puerto de `api` SOLO en `172.17.0.1` (en vez de `0.0.0.0`, que también cubría `127.0.0.1`), se rompió
+  la ruta que usaba `mcp` para llegar a la API: `mcp` corre en `network_mode: host` (comparte la red del
+  VPS directamente) y su `BRAINFOCUS_API_URL` apuntaba a `http://127.0.0.1:3001` — esa dirección dejó
+  de tener nada escuchando. No se detectó en su momento porque la verificación de aquel fix probó
+  Caddy (vía `host.docker.internal` = `172.17.0.1`, que sí seguía andando) pero no la ruta de Quicks.
+  Fix: se cambió `BRAINFOCUS_API_URL` a `http://172.17.0.1:3001` (la misma IP en la que ahora se
+  publica el puerto) en `/opt/brainfocus/apps/mcp/.env` (VPS) y en `apps/mcp/.env.example` (repo, para
+  que un setup nuevo no repita el mismo error). No hizo falta reconstruir ninguna imagen ni reiniciar
+  nada — `mcp` no es un servicio persistente, OpenClaw lo invoca de nuevo por `docker compose run` en
+  cada llamada y lee el `.env` fresco cada vez. Verificado con `listar_tareas` real contra la API.
+  Aprendizaje: al cambiar cómo se publica un puerto, hay que revisar TODOS los consumidores internos
+  (no solo el que se probó), incluyendo los que no son servicios persistentes.
+
 - ~~**Auditoría de seguridad (28-nov-2026, a pedido del usuario): los puertos publicados por
   contenedores (`api` 3001, `assistant` 3002, `web` 8081) eran alcanzables desde cualquier IP de
   internet pese a que las reglas de ufw decían restringirlos a las subredes internas de Docker
